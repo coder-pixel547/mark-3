@@ -257,6 +257,42 @@ def test_hey_idhi_nenena_resolution():
     assert "audio/mp4" in resp2.headers.get("content-type", "")
 
 
+def test_official_only_search_filters():
+    """Verify official owner detection and filtering out fan edits, slowed+reverb, covers, and status videos."""
+    from app import is_unofficial_upload_title, is_official_youtube_owner
+
+    assert is_unofficial_upload_title("Kesariya (Slowed + Reverb)", "Kesariya") is True
+    assert is_unofficial_upload_title("Chuttamalle 8D Audio song", "Chuttamalle") is True
+    assert is_unofficial_upload_title("Blinding Lights Nightcore Edit", "Blinding Lights") is True
+    assert is_unofficial_upload_title("Paro WhatsApp Status", "Paro") is True
+    assert is_unofficial_upload_title("Blinding Lights Acoustic Cover", "Blinding Lights") is True
+    assert is_unofficial_upload_title("Kesariya — Brahmāstra", "Kesariya") is False
+    assert is_unofficial_upload_title("Blinding Lights Remix", "Blinding Lights Remix") is False
+
+    assert is_official_youtube_owner("The Weeknd", ["BADGE_STYLE_TYPE_VERIFIED_ARTIST"]) is True
+    assert is_official_youtube_owner("Anirudh Ravichander - Topic", []) is True
+    assert is_official_youtube_owner("TheWeekndVEVO", []) is True
+    assert is_official_youtube_owner("Aditya Music Telugu", []) is True
+    assert is_official_youtube_owner("Sony Music India", []) is True
+    assert is_official_youtube_owner("Random Slowed Edits YT", []) is False
+
+
+def test_search_returns_only_official_tracks():
+    """Verify /api/search returns official releases and excludes fan edits / slowed+reverb."""
+    resp = client.get("/api/search?q=Kesariya")
+    assert resp.status_code == 200
+    data = resp.json()
+    results = data.get("results", [])
+    assert len(results) > 0
+    for trk in results:
+        title_low = trk["title"].lower()
+        assert "slowed" not in title_low
+        assert "reverb" not in title_low
+        assert "nightcore" not in title_low
+        assert "status" not in title_low
+        assert trk.get("official") is True
+
+
 
 
 

@@ -1,5 +1,6 @@
 import os
 import re
+import html as html_lib
 import json
 import time
 import difflib
@@ -828,6 +829,56 @@ KNOWN_LABEL_KEYWORDS = (
     'mango music', 'madhura audio'
 )
 
+OFFICIAL_OWNER_LABELS = (
+    't-series', 'tseries', 't series', 'sony music', 'sonymusic', 'zee music', 'zeemusic',
+    'aditya music', 'adityamusic', 'saregama', 'lahari music', 'lahari', 'tips official',
+    'tips music', 'tips industries', 'tips telugu', 'think music', 'yrf', 'yash raj',
+    'speed records', 'white hill music', 'geetha arts', 'mythri movie makers',
+    'dvv entertainment', 'haarika & hassine', 'sithara entertainments', 'annapurna studios',
+    'lyca productions', 'sun pictures', 'rajshri', 'times music', 'eros now',
+    'pen movies', 'venus', 'mango music', 'madhura audio', 'junglee music', 'hombale',
+    'vyjayanthi', 'uv creations', 'ishtar music', 'desi music factory',
+    'vevo', 'universal music', 'warner music', 'warner records', 'atlantic records',
+    'republic records', 'columbia records', 'interscope', 'def jam', 'rca records',
+    'capitol records', 'epic records', 'elektra', 'bmg'
+)
+
+UNOFFICIAL_TITLE_TOKEN_RE = re.compile(
+    r'\b(sped\s*up|speed\s*up|speedup|nightcore|slowed|reverb|lofi|lo-fi|'
+    r'8d|16d|bass\s*boosted|bassboost|karaoke|instrumental|tribute|mashup|medley|'
+    r'tik\s*tok|tiktok|ringtone|whatsapp\s*status|status|fan\s*made|fanmade|fan\s*edit|'
+    r'reaction|choreography|dance\s*cover|piano\s*cover|guitar\s*cover|violin\s*cover|'
+    r'flute\s*cover|cover\s*version|covered\s*by|acoustic\s*cover|unplugged|chipmunk|'
+    r'acapella|pitch\s*shifted|edits?|amv|live\s*concert|concert|cover|remix)\b',
+    re.IGNORECASE
+)
+
+def is_unofficial_upload_title(title: str, query: str = "") -> bool:
+    """Returns True if title indicates an unofficial edit, remix, cover, slowed/reverb, or status upload not requested in query."""
+    if not title:
+        return True
+    q_low = (query or "").lower()
+    for m in UNOFFICIAL_TITLE_TOKEN_RE.finditer(title):
+        token = re.sub(r'\s+', ' ', m.group(1).lower()).strip()
+        if token and token in q_low:
+            continue
+        return True
+    return False
+
+def is_official_youtube_owner(channel: Optional[str], owner_badges: Optional[List[str]] = None) -> bool:
+    """Checks if a YouTube upload comes from an Official Artist Channel, Topic track, VEVO, or verified label."""
+    if owner_badges:
+        for style in owner_badges:
+            s_up = (style or "").upper()
+            if "VERIFIED_ARTIST" in s_up or "VERIFIED" in s_up:
+                return True
+    if not channel:
+        return False
+    ch_low = channel.lower().strip()
+    if ch_low.endswith(" - topic") or "vevo" in ch_low:
+        return True
+    return any(lbl in ch_low for lbl in OFFICIAL_OWNER_LABELS)
+
 def is_music_label_or_channel(name: Optional[str]) -> bool:
     """Checks if the given name is a YouTube music distribution channel or record label."""
     if not name:
@@ -953,14 +1004,111 @@ def resolve_studio_album(title: str, artist: str = "") -> Tuple[str, str, str]:
 # ==============================================================================
 # Async YouTube Scraper with Fallbacks and Concurrency
 # ==============================================================================
+async def async_search_saavn_catalog(query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+    """Queries official licensed music catalog via JioSaavn search API (no fan edits or unofficial uploads)."""
+    clean_q = (query or "").strip()
+    if not clean_q:
+        return []
+    cache_key = f"saavn_search:{clean_q.lower()}:{max_results}"
+    if cache_key in SEARCH_CACHE:
+        item = SEARCH_CACHE[cache_key]
+        if time.time() - item["timestamp"] < CACHE_TTL:
+            return item["data"]
+
+    encoded = urllib.parse.quote(clean_q)
+    url = (
+        f"https://www.jiosaavn.com/api.php?__call=search.getResults&_marker=0"
+        f"&q={encoded}&ctx=android&_format=json&p=1&n={max_results * 2}&geo=in&country=in&cc=in"
+    )
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": "https://www.jiosaavn.com/",
+    }
+    q_low = clean_q.lower()
+    disqualified = [kw for kw in DISQUALIFIED_SAAVN_KEYWORDS if kw not in q_low]
+    results: List[Dict[str, Any]] = []
+
+    try:
+        async with httpx.AsyncClient(headers=headers, timeout=4.5, follow_redirects=True) as client:
+            resp = await client.get(url)
+            if resp.status_code != 200:
+                return []
+            raw_text = resp.text.strip()
+            brace_idx = raw_text.find("{")
+            if brace_idx > 0:
+                raw_text = raw_text[brace_idx:]
+            data = json.loads(raw_text)
+
+        for s in data.get("results", []):
+            pid = str(s.get("id") or "").strip()
+            raw_title = html_lib.unescape(str(s.get("song") or s.get("title") or "")).strip()
+            if not pid or not raw_title:
+                continue
+
+            more_info = s.get("more_info") or {}
+            artist_map = (more_info.get("artistMap") or {}) if isinstance(more_info, dict) else {}
+            primary_artists = artist_map.get("primary_artists") or []
+            artist_names = [html_lib.unescape(a.get("name", "")).strip() for a in primary_artists if isinstance(a, dict) and a.get("name")]
+            raw_artist = ", ".join(artist_names) or html_lib.unescape(str(s.get("primary_artists") or s.get("singers") or "")).strip() or "Swarify Artist"
+            raw_album = html_lib.unescape(str(s.get("album") or (more_info.get("album") if isinstance(more_info, dict) else "") or "Single")).strip()
+
+            combined_low = f"{raw_title} {raw_album} {raw_artist}".lower()
+            if any(bad in combined_low for bad in disqualified):
+                continue
+            if any(bad in raw_artist.lower() for bad in COVER_ARTIST_BLACKLIST):
+                continue
+            if is_unofficial_upload_title(raw_title, clean_q):
+                continue
+
+            try:
+                dur_sec = int(s.get("duration") or 0)
+            except Exception:
+                dur_sec = 0
+            if dur_sec and (dur_sec < 50 or dur_sec > 480):
+                continue
+            dur_str = f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec > 0 else "3:30"
+
+            thumb = str(s.get("image") or "").replace("http://", "https://")
+            thumb = re.sub(r'-(?:50x50|150x150)\.', '-500x500.', thumb)
+            if not thumb:
+                continue
+
+            lang = str(s.get("language") or "catalog").lower().strip()
+            sid = f"saavn_{pid}"
+            trim_cache_if_needed(VIDEO_TITLE_MAP, max_size=MAX_TITLE_MAP_ENTRIES)
+            VIDEO_TITLE_MAP[sid] = f"{raw_title} {raw_artist}".strip()
+
+            results.append({
+                "id": sid,
+                "videoId": sid,
+                "title": raw_title,
+                "artist": raw_artist,
+                "album": raw_album,
+                "duration": dur_str,
+                "language": lang,
+                "thumbnail": thumb,
+                "official": True,
+                "source": "saavn"
+            })
+            if len(results) >= max_results:
+                break
+    except Exception as e:
+        safe_log(f"Saavn catalog search notice for '{clean_q}': {e}")
+
+    if results:
+        trim_cache_if_needed(SEARCH_CACHE, max_size=MAX_CACHE_ENTRIES)
+        SEARCH_CACHE[cache_key] = {"timestamp": time.time(), "data": results}
+    return results
+
 async def async_search_youtube(
     query: str,
     max_results: int = 10,
     language_hint: str = "mix",
-    filter_long: bool = True
+    filter_long: bool = True,
+    official_only: bool = False
 ) -> List[Dict[str, Any]]:
     """High-speed asynchronous YouTube search scraper with regex fallbacks and caching."""
-    cache_key = f"search:{query.strip().lower()}"
+    cache_key = f"search:{query.strip().lower()}:official={int(official_only)}"
     if cache_key in SEARCH_CACHE:
         item = SEARCH_CACHE[cache_key]
         if time.time() - item["timestamp"] < CACHE_TTL:
@@ -1005,6 +1153,7 @@ async def async_search_youtube(
                 .get("contents", [])
             )
 
+            seen_titles = set()
             for section in contents:
                 items = section.get("itemSectionRenderer", {}).get("contents", [])
                 for item in items:
@@ -1014,13 +1163,29 @@ async def async_search_youtube(
                         raw_title = vr.get("title", {}).get("runs", [{}])[0].get("text", "")
                         channel = vr.get("ownerText", {}).get("runs", [{}])[0].get("text", "Official Audio")
                         duration = vr.get("lengthText", {}).get("simpleText", "3:30")
+                        badge_styles = [
+                            b.get("metadataBadgeRenderer", {}).get("style", "")
+                            for b in (vr.get("ownerBadges") or [])
+                            if isinstance(b, dict)
+                        ]
 
                         if vid_id and raw_title:
                             if filter_long and not is_valid_song_track(raw_title, duration):
                                 continue
+                            if official_only:
+                                if is_unofficial_upload_title(raw_title, query):
+                                    continue
+                                if not is_official_youtube_owner(channel, badge_styles):
+                                    continue
 
                             clean_title = clean_song_title(raw_title)
                             album_name, final_title, final_artist = resolve_studio_album(clean_title, channel)
+                            dedupe_k = re.sub(r'\W+', '', final_title.lower())
+                            if official_only and dedupe_k and dedupe_k in seen_titles:
+                                continue
+                            if dedupe_k:
+                                seen_titles.add(dedupe_k)
+
                             trim_cache_if_needed(VIDEO_TITLE_MAP, max_size=MAX_TITLE_MAP_ENTRIES)
                             if is_music_label_or_channel(final_artist):
                                 VIDEO_TITLE_MAP[vid_id] = final_title
@@ -1034,7 +1199,9 @@ async def async_search_youtube(
                                 "album": album_name,
                                 "duration": duration,
                                 "language": language_hint,
-                                "thumbnail": f"https://i.ytimg.com/vi/{vid_id}/hqdefault.jpg"
+                                "thumbnail": f"https://i.ytimg.com/vi/{vid_id}/hqdefault.jpg",
+                                "official": is_official_youtube_owner(channel, badge_styles),
+                                "source": "youtube_official" if official_only else "youtube"
                             })
                             if len(results) >= max_results:
                                 break
@@ -2302,13 +2469,29 @@ def get_trending(response: Response, lang: str = Query("all", max_length=30, des
 
 @app.get("/api/search")
 async def search(response: Response, q: str = Query(..., min_length=1, max_length=150, description="Search query for song, artist or album")):
-    """Asynchronous instant YouTube song search with sanitized input and HTTP caching."""
+    """Returns only official song releases (JioSaavn studio catalog + verified YouTube Artist/Label channels), filtering out fan edits."""
     response.headers["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
     clean_q = " ".join(re.sub(r'[\r\n\t\x00-\x1f\x7f]', ' ', q).split())[:150]
     if not clean_q:
         return {"query": "", "results": []}
-    results = await async_search_youtube(clean_q, max_results=15, filter_long=True)
-    return {"query": clean_q, "results": results}
+
+    saavn_results, yt_official = await asyncio.gather(
+        async_search_saavn_catalog(clean_q, max_results=10),
+        async_search_youtube(clean_q, max_results=15, filter_long=True, official_only=True)
+    )
+
+    merged: List[Dict[str, Any]] = []
+    seen_keys = set()
+    for trk in [*saavn_results, *yt_official]:
+        norm_title = re.sub(r'\W+', '', (trk.get("title") or "").lower())
+        if not norm_title or norm_title in seen_keys:
+            continue
+        seen_keys.add(norm_title)
+        merged.append(trk)
+        if len(merged) >= 15:
+            break
+
+    return {"query": clean_q, "results": merged}
 
 @app.get("/api/suggestions")
 async def suggestions(response: Response, q: str = Query(..., min_length=1, max_length=100)):

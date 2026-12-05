@@ -1,4 +1,4 @@
-const CACHE_NAME = 'swarify-shell-v29.0';
+const CACHE_NAME = 'swarify-shell-v31.4';
 const APP_SHELL = [
   '/',
   '/static/styles.css',
