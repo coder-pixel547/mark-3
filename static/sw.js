@@ -1,7 +1,6 @@
-const CACHE_NAME = 'swarify-shell-v31.4';
+const CACHE_NAME = 'swarify-shell-v31.5';
 const APP_SHELL = [
   '/',
-  '/static/styles.css',
   '/static/manifest.json',
   '/static/icons/icon.svg',
   '/static/icons/icon-96.png',
@@ -43,8 +42,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation (HTML) & Scripts: ALWAYS Network-First so updates load immediately without stale cache
-  if (event.request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html') || url.pathname.includes('app.js') || url.pathname.startsWith('/api/')) {
+  // Navigation (HTML), Styles & Scripts: ALWAYS Network-First so updates load immediately without stale cache
+  if (event.request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html') || url.pathname.includes('app.js') || url.pathname.includes('styles.css') || url.pathname.startsWith('/api/')) {
     event.respondWith(
       fetch(event.request).then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200) {

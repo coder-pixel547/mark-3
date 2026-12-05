@@ -3403,6 +3403,17 @@ def serve_app_js():
         )
     return JSONResponse(status_code=404, content={"error": "app.js not found"})
 
+@app.get("/static/styles.css")
+def serve_styles_css():
+    css_path = os.path.join(STATIC_DIR, "styles.css")
+    if os.path.exists(css_path):
+        return FileResponse(
+            css_path,
+            media_type="text/css",
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"}
+        )
+    return JSONResponse(status_code=404, content={"error": "styles.css not found"})
+
 @app.api_route("/download/apk", methods=["GET", "HEAD"])
 def download_android_apk():
     """Serves direct Android APK package if available, else provides helpful fallback status."""
