@@ -3325,10 +3325,10 @@ input:focus-visible,
   user-select: none;
   padding: 8px 14px;
   border-radius: 10px;
-  opacity: 0.42;
-  filter: none !important;
+  opacity: 0.12;
+  filter: blur(6px);
   transform: none !important;
-  transition: opacity 0.22s ease, color 0.22s ease, font-size 0.22s ease;
+  transition: filter 400ms ease, opacity 400ms ease, color 0.22s ease, font-size 0.22s ease;
 }
 
 /* Inactive / Default Synced Line Text */
@@ -3343,20 +3343,35 @@ input:focus-visible,
   transition: color 0.22s ease;
 }
 
-/* Normal Clean Distance (No blur, no 3D skew) */
-.lyric-line[data-dist="1"],
-.lyric-line[data-dist="2"],
-.lyric-line[data-dist="3"],
+/* Distance-Based Blur & Fade */
+.lyric-line[data-dist="1"] {
+  filter: blur(1.5px);
+  opacity: 0.6;
+  transform: none !important;
+}
+
+.lyric-line[data-dist="2"] {
+  filter: blur(3px);
+  opacity: 0.4;
+  transform: none !important;
+}
+
+.lyric-line[data-dist="3"] {
+  filter: blur(5px);
+  opacity: 0.25;
+  transform: none !important;
+}
+
 .lyric-line[data-dist="4"] {
-  opacity: 0.42;
-  filter: none !important;
+  filter: blur(6px);
+  opacity: 0.12;
   transform: none !important;
 }
 
 /* Hover State */
 .lyric-line:hover {
   opacity: 0.85 !important;
-  filter: none !important;
+  filter: blur(0px) !important;
   transform: none !important;
   background: rgba(255, 255, 255, 0.06);
 }
@@ -3366,12 +3381,12 @@ input:focus-visible,
   -webkit-text-fill-color: #ffffff !important;
 }
 
-/* Active Lyric Line - Normal, Crisp, Bright White (Clean, No Glow, No Breathe, No Spring) */
+/* Active Lyric Line - Normal, Crisp, Bright White */
 .lyric-line.active {
   font-size: 2.35rem;
   font-weight: 800;
   opacity: 1 !important;
-  filter: none !important;
+  filter: blur(0px) !important;
   transform: none !important;
   animation: none !important;
   z-index: 5;
@@ -3387,12 +3402,9 @@ input:focus-visible,
   font-weight: 800;
 }
 
-/* Past Line State */
+/* Past Line State (follows distance blur & opacity) */
 .lyric-line.past {
-  opacity: 0.42;
-  filter: none !important;
   transform: none !important;
-  transition: opacity 0.22s ease;
 }
 
 .lyric-line.past .lyric-text {

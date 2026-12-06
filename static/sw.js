@@ -1,4 +1,4 @@
-const CACHE_NAME = 'swarify-shell-v31.5';
+const CACHE_NAME = 'swarify-shell-v31.6';
 const APP_SHELL = [
   '/',
   '/static/manifest.json',
